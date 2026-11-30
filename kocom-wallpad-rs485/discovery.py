@@ -434,6 +434,27 @@ async def publish_discovery(mqtt: aiomqtt.Client, config) -> None:
         'device':  _BASE_DEVICE,
     })
 
+    # ── 공동현관 자동 열기 ──────────────────────────────────────────────
+    await pub('homeassistant/switch/kocom_wallpad_common_door_auto_open/config', {
+        'name':    '공동현관 자동열기',
+        'cmd_t':   'kocom/myhome/doorbell/auto_open/command',
+        'stat_t':  'kocom/myhome/doorbell/auto_open/state',
+        'val_tpl': '{{ value_json.state }}',
+        'pl_on': 'on', 'pl_off': 'off',
+        'ic': 'mdi:door-open', 'qos': 0,
+        'uniq_id': 'kocom_wallpad_common_door_auto_open',
+        'device':  _BASE_DEVICE,
+    })
+    await pub('homeassistant/binary_sensor/kocom_wallpad_common_doorbell/config', {
+        'name':    '공동현관 벨',
+        'stat_t':  'kocom/myhome/doorbell/common/state',
+        'val_tpl': '{{ value_json.state }}',
+        'pl_on': 'on', 'pl_off': 'off',
+        'ic': 'mdi:bell-ring', 'qos': 0,
+        'uniq_id': 'kocom_wallpad_common_doorbell',
+        'device':  _BASE_DEVICE,
+    })
+
     # ── 외출모드 (switch) ────────────────────────────────────────────────
     # 단일 프레임이 아니라 연쇄 매크로다.
     #   진입: 가스 차단 → 보조 차단 → 경비 활성 → 전체 소등

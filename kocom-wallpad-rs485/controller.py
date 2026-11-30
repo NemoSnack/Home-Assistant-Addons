@@ -46,6 +46,9 @@ class KocomController:
         self._pub_cache:     dict[str, dict]  = {}   # 발행 중복 억제용
         self._device_storage: dict[str, Any]  = {}
         self._elevator_timeout_task = None
+        self._doorbell_auto_enabled = False
+        self._doorbell_auto_task = None
+        self._doorbell_send = None
 
         # ── 진단 카운터 ─────────────────────────────────────────
         # 월패드·EW11이 살아 있는지 HA에서 확인하기 위한 지표.
@@ -106,6 +109,9 @@ class KocomController:
             return
 
         dt = frame.dev_type
+        if dt == 'doorbell':
+            await self._pub_doorbell(frame)
+            return
         if dt == 'light':
             if frame.dev_room == 0xFF:
                 await self._pub_cutoff(frame)
@@ -384,7 +390,45 @@ class KocomController:
                         state['direction'] = 'arrival'
                 except ValueError:
                     pass
+
         await self._notify('kocom/myhome/elevator/state', state)
+
+    async def set_common_door_auto_open(self, enabled: bool) -> None:
+        """공동현관 자동열기 스위치 상태를 반영하고 예약 동작을 취소한다."""
+        self._doorbell_auto_enabled = enabled
+        if not enabled and self._doorbell_auto_task and not self._doorbell_auto_task.done():
+            self._doorbell_auto_task.cancel()
+        await self._notify('kocom/myhome/doorbell/auto_open/state', {
+            'state': 'on' if enabled else 'off',
+        })
+
+    async def _pub_doorbell(self, frame: PacketFrame) -> None:
+        """공동현관 벨 프레임을 상태로 발행하고, 켜져 있으면 자동 열기를 예약한다."""
+        # 0x02 0x08 주소는 공동현관. 0x02 0x02는 세대 현관이다.
+        if frame.raw[4:6] != bytes((0x02, 0x08)):
+            return
+        state = 'on' if frame.raw[15] == 0x01 else 'off'
+        await self._notify('kocom/myhome/doorbell/common/state', {'state': state})
+        if state == 'on' and self._doorbell_auto_enabled:
+            if self._doorbell_auto_task and not self._doorbell_auto_task.done():
+                self._doorbell_auto_task.cancel()
+            self._doorbell_auto_task = asyncio.create_task(self._open_common_door_after_delay())
+
+    async def _open_common_door_after_delay(self) -> None:
+        try:
+            delay = max(0, float(self._config.get('Doorbell', 'common_open_delay', fallback='2')))
+            await asyncio.sleep(delay)
+            packet = bytes.fromhex(
+                'AA 55 79 BC 08 02 00 FF FF FF FF 61 FF FF FF 24 00 B9 E4 0D 0D'
+            )
+            # 패킷은 브리지 송신 큐를 통해 보낸다.
+            if self._doorbell_send:
+                await self._doorbell_send(packet)
+        except asyncio.CancelledError:
+            return
+
+    def set_doorbell_sender(self, sender: Callable[[bytes], Awaitable[None]]) -> None:
+        self._doorbell_send = sender
 
     async def _pub_motion(self, frame: PacketFrame) -> None:
         """현관 방범 유닛(0x60)의 두 가지 프레임.

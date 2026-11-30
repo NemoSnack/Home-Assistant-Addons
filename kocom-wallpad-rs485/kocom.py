@@ -50,6 +50,7 @@ class KocomBridge:
         self._rs485    = AsyncRS485.from_config(config)
         self._tx_queue: asyncio.Queue[bytes] = asyncio.Queue()
         self._ctrl     = KocomController(on_state=self._publish, config=config)
+        self._ctrl.set_doorbell_sender(self._tx_queue.put)
         self._last_drift: float = 0.0
 
     # ── 공개 진입점 ──────────────────────────────────────────────
@@ -218,7 +219,11 @@ class KocomBridge:
         cmd = payload.strip()
         log.info('[CMD] %s → %s', topic, cmd)
 
-        # 호출 명령은 응답 프레임을 기다리지 않고 상태에 즉시 반영한다.
+        if 'auto_open' in parts and 'doorbell' in parts:
+            await self._ctrl.set_common_door_auto_open(cmd == 'on')
+            return
+
+        # 호출 명령은 응답 프레임을 기다리지 않고 스위치 상태에 즉시 반영한다.
         if 'elevator' in parts and cmd == 'on':
             await self._ctrl.begin_elevator_call()
 

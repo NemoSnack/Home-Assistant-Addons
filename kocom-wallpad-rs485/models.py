@@ -112,4 +112,7 @@ class PacketFrame:
 
     @property
     def dev_type(self) -> Optional[str]:
+        # Kocom 도어벨 패킷은 일반 장치 프레임과 별도의 0x7A 헤더를 쓴다.
+        if self.raw[2] == 0x7A:
+            return 'doorbell'
         return DEVICE_CODE.get(self.dev_code)
