@@ -35,9 +35,6 @@ configuration:
   rs485_floor:
     name: Home Floor for Arrival Detection
     description: "The floor where you live. Status 0x03 is treated as an immediate arrival. If it is missing, arrival is inferred after this floor is reported for 30 seconds without a down/up status. A different floor or movement status cancels the wait. Set to 0 to disable this fallback. The fallback cannot work if packets do not include the current floor."
-  common_door_open_delay:
-    name: Common Entrance Auto-Open Delay
-    description: "Seconds to wait after a common entrance bell call before sending the door-open command, when auto-open is on. Defaults to 2 seconds."
   init_temp:
     name: Default Thermostat Temperature
     description: "Temperature (°C) applied when turning on heating without a prior target temperature."

@@ -50,6 +50,7 @@ class KocomController:
         self._elevator_floor_arrival_task = None
         self._doorbell_auto_enabled = False
         self._doorbell_auto_task = None
+        self._common_bell_off_event = asyncio.Event()
         self._doorbell_send = None
 
         # ── 진단 카운터 ─────────────────────────────────────────
@@ -450,27 +451,43 @@ class KocomController:
         })
 
     async def _pub_doorbell(self, frame: PacketFrame) -> None:
-        """공동현관 벨 프레임을 상태로 발행하고, 켜져 있으면 자동 열기를 예약한다."""
+        """공동현관 벨 상태를 발행하고, 켜져 있으면 자동 열기를 예약한다."""
         # 0x02 0x08 주소는 공동현관. 0x02 0x02는 세대 현관이다.
         if frame.raw[4:6] != bytes((0x02, 0x08)):
             return
         state = 'on' if frame.raw[15] == 0x01 else 'off'
-        await self._notify('kocom/myhome/doorbell/common/state', {'state': state})
-        if state == 'on' and self._doorbell_auto_enabled:
+        if state == 'off':
+            self._common_bell_off_event.set()
+        elif self._doorbell_auto_enabled:
+            # 새 호출에 대한 OFF 신호만 기다리도록 새 시퀀스 시작 전에 초기화한다.
+            self._common_bell_off_event.clear()
             if self._doorbell_auto_task and not self._doorbell_auto_task.done():
                 self._doorbell_auto_task.cancel()
-            self._doorbell_auto_task = asyncio.create_task(self._open_common_door_after_delay())
+            self._doorbell_auto_task = asyncio.create_task(self._open_common_door_after_call())
+        await self._notify('kocom/myhome/doorbell/common/state', {'state': state})
 
-    async def _open_common_door_after_delay(self) -> None:
+    async def _open_common_door_after_call(self) -> None:
         try:
-            delay = max(0, float(self._config.get('Doorbell', 'common_open_delay', fallback='2')))
-            await asyncio.sleep(delay)
-            packet = bytes.fromhex(
+            await asyncio.sleep(1)
+            call_packet = bytes.fromhex(
+                'AA 55 79 BC 08 02 00 FF FF FF FF 61 FF FF FF 03 00 26 95 0D 0D'
+            )
+            if self._doorbell_send:
+                await self._doorbell_send(call_packet)
+
+            # 참조 자동화는 벨 OFF를 최대 5초 기다린 뒤, 타임아웃이어도 계속 진행한다.
+            try:
+                await asyncio.wait_for(self._common_bell_off_event.wait(), timeout=5)
+            except asyncio.TimeoutError:
+                log.info('[Doorbell] Common bell OFF was not received within 5 seconds; continuing.')
+
+            await asyncio.sleep(1)
+            open_packet = bytes.fromhex(
                 'AA 55 79 BC 08 02 00 FF FF FF FF 61 FF FF FF 24 00 B9 E4 0D 0D'
             )
             # 패킷은 브리지 송신 큐를 통해 보낸다.
             if self._doorbell_send:
-                await self._doorbell_send(packet)
+                await self._doorbell_send(open_packet)
         except asyncio.CancelledError:
             return
 

@@ -73,7 +73,6 @@ _MAP: dict[tuple[str, str], str] = {
     ('User',     'init_temp'):            'init_temp',
     ('Away',     'mode'):                 'away_mode',
     ('Away',     'gas_room'):             'away_gas_room',
-    ('Doorbell', 'common_open_delay'):    'common_door_open_delay',
 }
 
 
