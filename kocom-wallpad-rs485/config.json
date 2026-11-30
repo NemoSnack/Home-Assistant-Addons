@@ -1,6 +1,6 @@
 {
   "name": "Kocom Wallpad with RS485 (Custom)",
-  "version": "2026.12.01.3",
+  "version": "2026.12.01.4",
   "slug": "kocom_py_nemosnack",
   "description": "Kocom Wallpad for Home Assistant",
   "arch": [

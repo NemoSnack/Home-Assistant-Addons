@@ -327,10 +327,7 @@ async def publish_discovery(mqtt: aiomqtt.Client, config) -> None:
                 'uniq_id': 'kocom_wallpad_elevator',
                 'device':  _BASE_DEVICE,
             })
-            # 호출·도착 이벤트 센서.
-            # 층수 센서는 만들지 않는다 — 실측에서 층 정보 바이트가 항상 00이었다.
-            # (층을 보고하는 세대라면 상태 JSON에 floor 키가 실리므로 템플릿
-            #  센서로 직접 만들 수 있다.)
+            # 호출·이동·도착 이벤트와 0xD0 상태 보고의 층 정보를 표시한다.
             await pub('homeassistant/sensor/kocom_elevator_direction/config', {
                 'name':    '엘리베이터 상태',
                 'stat_t':  'kocom/myhome/elevator/state',

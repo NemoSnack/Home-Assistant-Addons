@@ -17,6 +17,7 @@ SW_VERSION: str = _load_version()
 PACKET_PREFIX    = bytes([0xAA, 0x55])
 PACKET_SUFFIX    = bytes([0x0D, 0x0D])
 PACKET_LEN       = 21
+ELEVATOR_STATUS_PACKET_LEN = 15  # Kocom 0x30 0xD0 status report
 
 # byte3 = 상위 니블(패킷 타입) + 하위 니블(재시도 시퀀스)
 PT_BROADCAST     = 0x09   # 방 코드 0xFF 대상. ACK·재시도 없음
@@ -105,7 +106,8 @@ ELEVATOR_DIR: dict[int, str] = {
     0x03: 'arrival',
 }
 
-# 실측: cmd 0x01의 payload[0]이 이벤트를 나타낸다. cmd 0x00은 미지원 프레임.
+# 21바이트 이벤트 프레임: cmd 0x01의 payload[0]이 이벤트를 나타낸다.
+# 15바이트 0xD0 상태 프레임은 별도 ELEVATOR_DIR 매핑을 사용한다.
 ELEVATOR_EVENT: dict[int, str] = {
     0x00: 'called',
     0x01: 'downward',

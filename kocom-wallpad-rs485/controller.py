@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any, Awaitable, Callable, List
 
 from const import (
-    PACKET_PREFIX, PACKET_SUFFIX, PACKET_LEN,
+    PACKET_PREFIX, PACKET_SUFFIX, PACKET_LEN, ELEVATOR_STATUS_PACKET_LEN,
     PT_BROADCAST, PT_SEND, SEQ_FIRST,
     CMD_STATE, CMD_ON, CMD_OFF, CMD_MOTION, CMD_QUERY,
     CMD_TIME_SET, CMD_TIME_REQ, CMD_CUTOFF_ON, CMD_CUTOFF_OFF,
@@ -19,7 +19,7 @@ from const import (
     AIRCON_HVAC_CODE, AIRCON_HVAC_NAME,
     AIRCON_FAN_CODE, AIRCON_FAN_NAME,
     VENT_PRESET_NAME, VENT_PRESET_CODE,
-    ELEVATOR_EVENT,
+    ELEVATOR_EVENT, ELEVATOR_DIR,
 )
 from models import PacketFrame
 
@@ -84,14 +84,21 @@ class KocomController:
                 break
             if start > 0:
                 del buf[:start]
-            if len(buf) < PACKET_LEN:
+            if len(buf) < 4:
                 break
-            candidate = bytes(buf[:PACKET_LEN])
+            packet_len = (
+                ELEVATOR_STATUS_PACKET_LEN
+                if buf[2:4] == bytes((0x30, 0xD0))
+                else PACKET_LEN
+            )
+            if len(buf) < packet_len:
+                break
+            candidate = bytes(buf[:packet_len])
             if not candidate.endswith(PACKET_SUFFIX):
                 del buf[0]
                 continue
             packets.append(candidate)
-            del buf[:PACKET_LEN]
+            del buf[:packet_len]
         return packets
 
     # ── 디스패치 ────────────────────────────────────────────────
@@ -394,8 +401,24 @@ class KocomController:
         커맨드와 방향만으로 판정하면 도착을 호출로 오독한다. 도착 통보는
         월패드가 보내므로 '장치 발신만 신뢰' 규칙의 예외로 둔다.
 
-        월패드 화면에서 호출한 경우는 버스에 프레임이 남지 않아 감지할 수 없다.
+        짧은 0x30 0xD0 상태 보고는 참조 Kocom 정의대로 별도 처리한다.
         """
+        if frame.is_elevator_status_report:
+            direction_code = frame.payload[0]
+            event = ELEVATOR_DIR.get(direction_code)
+            if event is None:
+                log.warning(
+                    '[Elevator] Unknown 0xD0 direction 0x%02x; treating it as an error.',
+                    direction_code,
+                )
+                event = 'error'
+            log.debug(
+                '[Elevator] 0xD0 status direction=%d floor_byte=0x%02x',
+                direction_code, frame.payload[1],
+            )
+            await self._publish_elevator_status(event, frame.payload[1])
+            return
+
         if frame.command != CMD_ON or frame.is_ack:
             return
 
@@ -404,23 +427,29 @@ class KocomController:
             log.warning('[Elevator] Unknown status 0x%02x; treating it as an error.', frame.payload[0])
             event = 'error'
 
+        await self._publish_elevator_status(event, frame.payload[1])
+
+    async def _publish_elevator_status(self, event: str, floor_byte: int) -> None:
+        """공통 엘리베이터 이벤트와 층 정보를 MQTT 상태로 반영한다."""
         if event in ('arrival', 'downward', 'upward', 'error'):
             self._cancel_elevator_floor_arrival()
 
         # 호출·이동·도착·오류 상태는 각각 마지막 이벤트 시점부터 idle 타이머를 센다.
         self._start_elevator_timeout()
 
+        previous = self._state_cache.get('kocom/myhome/elevator/state', {})
+        previous_state = previous.get('state', 'off')
         active = event in ('called', 'downward', 'upward')
         state: dict = {
-            'state':     'on' if active else 'off',
+            # 참조 0xD0의 0은 정지다. 정지 보고만으로 호출 스위치를 끄지 않고,
+            # 도착(3)·오류에서 끄거나 120초 타임아웃에서 초기화한다.
+            'state':     'on' if active else ('off' if event in ('arrival', 'error') else previous_state),
             'direction': event,
         }
-        previous = self._state_cache.get('kocom/myhome/elevator/state', {})
         if 'floor' in previous:
             state['floor'] = previous['floor']
 
         # 층 정보는 패킷에 값이 있을 때만 갱신한다.
-        floor_byte = frame.payload[1]
         if floor_byte != 0x00:
             if floor_byte >> 4 == 0x08:
                 state['floor'] = f'B{floor_byte & 0x0F}'
