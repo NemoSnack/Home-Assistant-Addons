@@ -55,6 +55,8 @@ class KocomBridge:
 
     # ── 공개 진입점 ──────────────────────────────────────────────
     async def run(self) -> None:
+        # MQTT Discovery 스위치가 시작부터 명확한 off 상태를 갖도록 발행한다.
+        await self._ctrl.set_common_door_auto_open(False)
         await self._rs485.open()
         try:
             await asyncio.gather(

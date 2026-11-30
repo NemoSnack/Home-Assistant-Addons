@@ -108,7 +108,8 @@ ELEVATOR_DIR: dict[int, str] = {
 # 실측: cmd 0x01의 payload[0]이 이벤트를 나타낸다. cmd 0x00은 미지원 프레임.
 ELEVATOR_EVENT: dict[int, str] = {
     0x00: 'called',
-    0x02: 'error',
+    0x01: 'downward',
+    0x02: 'upward',
     0x03: 'arrival',
 }
 
