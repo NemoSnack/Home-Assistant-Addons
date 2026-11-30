@@ -36,10 +36,7 @@ AVAILABILITY_TOPIC = 'kocom/bridge/availability'
 # 이전 버전이 발행했지만 지금은 만들지 않는 엔티티의 Discovery 토픽.
 # retain으로 브로커에 남아 있으면 HA가 엔티티를 계속 유지하므로, 빈 페이로드를
 # retain으로 발행해 지운다 (MQTT Discovery의 엔티티 삭제 규칙).
-OBSOLETE_DISCOVERY_TOPICS = [
-    # 엘리베이터 층수 — 이 세대는 층 정보 바이트가 항상 00이라 2026.09.26.1에서 제거
-    'homeassistant/sensor/kocom_elevator_floor/config',
-]
+OBSOLETE_DISCOVERY_TOPICS = []
 DIAG_TOPIC         = 'kocom/bridge/diagnostics'
 
 log = logging.getLogger(__name__)
@@ -340,6 +337,14 @@ async def publish_discovery(mqtt: aiomqtt.Client, config) -> None:
                 'val_tpl': '{{ value_json.direction }}',
                 'ic': 'mdi:arrow-up-down', 'qos': 0,
                 'uniq_id': 'kocom_wallpad_elev_dir',
+                'device':  _BASE_DEVICE,
+            })
+            await pub('homeassistant/sensor/kocom_elevator_floor/config', {
+                'name':    '엘리베이터 현재 층',
+                'stat_t':  'kocom/myhome/elevator/state',
+                'val_tpl': "{{ value_json.floor | default('unknown') }}",
+                'ic': 'mdi:elevator', 'unit_of_meas': '층', 'qos': 0,
+                'uniq_id': 'kocom_wallpad_elev_floor',
                 'device':  _BASE_DEVICE,
             })
 

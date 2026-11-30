@@ -218,6 +218,10 @@ class KocomBridge:
         cmd = payload.strip()
         log.info('[CMD] %s → %s', topic, cmd)
 
+        # 호출 명령은 응답 프레임을 기다리지 않고 상태에 즉시 반영한다.
+        if 'elevator' in parts and cmd == 'on':
+            await self._ctrl.begin_elevator_call()
+
         try:
             packets = self._route(parts, cmd)
         except Exception as e:

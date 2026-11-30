@@ -126,10 +126,6 @@ class KocomController:
             # 실측 호출 프레임: packet_type=0x0B, command=0xFF
             if frame.from_wallpad and frame.command == 0xFF:
                 self._start_elevator_timeout()
-            # 엘리베이터 장치에서 ACK가 돌아오면 타임아웃 취소
-            elif not frame.from_wallpad and frame.is_ack:
-                self._cancel_elevator_timeout()
-
             await self._pub_elevator(frame)
         elif dt == 'motion':
             await self._pub_motion(frame)
@@ -186,6 +182,13 @@ class KocomController:
             self._expire_elevator_call()
         )
 
+    async def begin_elevator_call(self) -> None:
+        """호출 명령 직후 스위치를 켜고 응답 대기 타이머를 시작한다."""
+        self._start_elevator_timeout()
+        state = dict(self._state_cache.get('kocom/myhome/elevator/state', {}))
+        state.update({'state': 'on', 'direction': 'called'})
+        await self._notify('kocom/myhome/elevator/state', state)
+
     def _cancel_elevator_timeout(self) -> None:
         """엘리베이터 응답이 확인되면 타임아웃 취소."""
         task = self._elevator_timeout_task
@@ -194,7 +197,7 @@ class KocomController:
             task.cancel()
 
     async def _expire_elevator_call(self) -> None:
-        """120초 동안 응답이 없으면 호출 상태를 idle로 초기화."""
+        """상태 이벤트 후 120초가 지나면 호출 스위치를 끄고 idle로 초기화."""
         try:
             await asyncio.sleep(ELEVATOR_RESPONSE_TIMEOUT)
             topic = 'kocom/myhome/elevator/state'
@@ -352,24 +355,26 @@ class KocomController:
 
         if event == 'called':
             self._start_elevator_timeout()
-        elif event == 'arrival':
-            self._cancel_elevator_timeout()
+        else:
+            # arrival/error 상태도 일정 시간이 지나면 idle로 되돌린다.
+            self._start_elevator_timeout()
 
         state: dict = {
             'state':     'on' if event == 'called' else 'off',
             'direction': event,
         }
+        previous = self._state_cache.get('kocom/myhome/elevator/state', {})
+        if 'floor' in previous:
+            state['floor'] = previous['floor']
 
         # 층 정보: 이 세대 엘리베이터는 싣지 않지만(항상 00 00), 다른 세대를
         # 위해 값이 있을 때만 해석한다.
-        b1, b2 = frame.payload[1], frame.payload[2]
-        if b1 != 0x00:
-            if b2 != 0x00:
-                state['floor'] = f'{chr(b1)}{chr(b2)}'
-            elif b1 >> 4 == 0x08:
-                state['floor'] = f'B{b1 & 0x0F}'
+        floor_byte = frame.payload[1]
+        if floor_byte != 0x00:
+            if floor_byte >> 4 == 0x08:
+                state['floor'] = f'B{floor_byte & 0x0F}'
             else:
-                state['floor'] = str(b1)
+                state['floor'] = str(floor_byte)
 
             rs485_floor = int(self._config.get('Elevator', 'rs485_floor', fallback='0'))
             if rs485_floor != 0:
@@ -379,9 +384,6 @@ class KocomController:
                         state['direction'] = 'arrival'
                 except ValueError:
                     pass
-
-        if state['state'] == 'off':
-            self._cancel_elevator_timeout()
         await self._notify('kocom/myhome/elevator/state', state)
 
     async def _pub_motion(self, frame: PacketFrame) -> None:
