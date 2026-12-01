@@ -5,10 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-from const import (
-    PACKET_PREFIX, PACKET_SUFFIX, PACKET_LEN,
-    ELEVATOR_STATUS_PACKET_LEN, DEVICE_CODE,
-)
+from const import PACKET_PREFIX, PACKET_SUFFIX, PACKET_LEN, DEVICE_CODE
 
 
 @dataclass(frozen=True)
@@ -24,13 +21,11 @@ class PacketFrame:
 
     @property
     def is_valid(self) -> bool:
-        if len(self.raw) not in (PACKET_LEN, ELEVATOR_STATUS_PACKET_LEN):
+        if len(self.raw) != PACKET_LEN:
             return False
         if self.raw[:2] != PACKET_PREFIX or self.raw[-2:] != PACKET_SUFFIX:
             return False
-        if len(self.raw) == ELEVATOR_STATUS_PACKET_LEN and self.raw[2:4] != bytes((0x30, 0xD0)):
-            return False
-        return self._checksum(self.raw[2:-3]) == self.raw[-3]
+        return self._checksum(self.raw[2:18]) == self.raw[18]
 
     # ── 패킷 필드 ────────────────────────────────────────────────
     @property
@@ -59,18 +54,7 @@ class PacketFrame:
     @property
     def is_ack(self) -> bool:
         """직전 전송 프레임의 반향. 페이로드는 상태가 아니다."""
-        if self.is_elevator_status_report:
-            return False
         return self.packet_type == 0x0D
-
-    @property
-    def is_elevator_status_report(self) -> bool:
-        """참조 Kocom 형식의 15바이트 0x30 0xD0 엘리베이터 상태 보고."""
-        return (
-            len(self.raw) == ELEVATOR_STATUS_PACKET_LEN
-            and self.raw[2:4] == bytes((0x30, 0xD0))
-            and self.dev_code == 0x44
-        )
 
     @property
     def from_wallpad(self) -> bool:
@@ -102,11 +86,11 @@ class PacketFrame:
 
     @property
     def payload(self) -> bytes:
-        return self.raw[10:-3]
+        return self.raw[10:18]
 
     @property
     def checksum(self) -> int:
-        return self.raw[-3]
+        return self.raw[18]
 
     # ── 장치 식별 ────────────────────────────────────────────────
     @property

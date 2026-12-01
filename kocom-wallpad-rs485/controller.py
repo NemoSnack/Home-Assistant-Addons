@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any, Awaitable, Callable, List
 
 from const import (
-    PACKET_PREFIX, PACKET_SUFFIX, PACKET_LEN, ELEVATOR_STATUS_PACKET_LEN,
+    PACKET_PREFIX, PACKET_SUFFIX, PACKET_LEN,
     PT_BROADCAST, PT_SEND, SEQ_FIRST,
     CMD_STATE, CMD_ON, CMD_OFF, CMD_MOTION, CMD_QUERY,
     CMD_TIME_SET, CMD_TIME_REQ, CMD_CUTOFF_ON, CMD_CUTOFF_OFF,
@@ -19,14 +19,14 @@ from const import (
     AIRCON_HVAC_CODE, AIRCON_HVAC_NAME,
     AIRCON_FAN_CODE, AIRCON_FAN_NAME,
     VENT_PRESET_NAME, VENT_PRESET_CODE,
-    ELEVATOR_EVENT, ELEVATOR_DIR,
+    ELEVATOR_EVENT,
 )
 from models import PacketFrame
 
 log = logging.getLogger(__name__)
 
-ELEVATOR_RESPONSE_TIMEOUT = 120
-ELEVATOR_FLOOR_ARRIVAL_TIMEOUT = 30
+ELEVATOR_CALL_IDLE_TIMEOUT = 300
+ELEVATOR_ARRIVAL_IDLE_TIMEOUT = 60
 
 StateCallback = Callable[[str, dict], Awaitable[None]]
 
@@ -47,7 +47,6 @@ class KocomController:
         self._pub_cache:     dict[str, dict]  = {}   # 발행 중복 억제용
         self._device_storage: dict[str, Any]  = {}
         self._elevator_timeout_task = None
-        self._elevator_floor_arrival_task = None
         self._doorbell_auto_enabled = False
         self._doorbell_auto_task = None
         self._common_bell_off_event = asyncio.Event()
@@ -86,19 +85,14 @@ class KocomController:
                 del buf[:start]
             if len(buf) < 4:
                 break
-            packet_len = (
-                ELEVATOR_STATUS_PACKET_LEN
-                if buf[2:4] == bytes((0x30, 0xD0))
-                else PACKET_LEN
-            )
-            if len(buf) < packet_len:
+            if len(buf) < PACKET_LEN:
                 break
-            candidate = bytes(buf[:packet_len])
+            candidate = bytes(buf[:PACKET_LEN])
             if not candidate.endswith(PACKET_SUFFIX):
                 del buf[0]
                 continue
             packets.append(candidate)
-            del buf[:packet_len]
+            del buf[:PACKET_LEN]
         return packets
 
     # ── 디스패치 ────────────────────────────────────────────────
@@ -141,7 +135,7 @@ class KocomController:
             # 월패드의 엘리베이터 호출 요청 프레임 감지
             # 실측 호출 프레임: packet_type=0x0B, command=0xFF
             if frame.from_wallpad and frame.command == 0xFF:
-                self._start_elevator_timeout()
+                self._start_elevator_timeout(ELEVATOR_CALL_IDLE_TIMEOUT)
             await self._pub_elevator(frame)
         elif dt == 'motion':
             await self._pub_motion(frame)
@@ -191,81 +185,41 @@ class KocomController:
     def _room(self, room_byte: int) -> str:
         return ROOM_NAME.get(room_byte, f'room{room_byte}')
 
-    def _start_elevator_timeout(self) -> None:
-        """엘리베이터 호출 응답 타임아웃 시작."""
+    def _start_elevator_timeout(self, timeout_seconds: int) -> None:
+        """엘리베이터 상태별 idle 전환 타이머를 시작한다."""
         self._cancel_elevator_timeout()
         self._elevator_timeout_task = asyncio.create_task(
-            self._expire_elevator_call()
+            self._expire_elevator_call(timeout_seconds)
         )
 
-    def _cancel_elevator_floor_arrival(self) -> None:
-        task = self._elevator_floor_arrival_task
-        self._elevator_floor_arrival_task = None
-        if task is not None and not task.done():
-            task.cancel()
-
-    def _start_elevator_floor_arrival(self) -> None:
-        if self._elevator_floor_arrival_task is None or self._elevator_floor_arrival_task.done():
-            self._elevator_floor_arrival_task = asyncio.create_task(
-                self._infer_elevator_arrival_from_floor()
-            )
-
-    async def _infer_elevator_arrival_from_floor(self) -> None:
-        """0x03 도착 보고가 없을 때 거주 층 정보가 30초 유지되면 도착으로 추정한다."""
-        try:
-            await asyncio.sleep(ELEVATOR_FLOOR_ARRIVAL_TIMEOUT)
-            topic = 'kocom/myhome/elevator/state'
-            state = dict(self._state_cache.get(topic, {}))
-            home_floor = int(self._config.get('Elevator', 'rs485_floor', fallback='0'))
-            if (
-                home_floor > 0
-                and state.get('floor') == str(home_floor)
-                and state.get('direction') not in ('downward', 'upward', 'error')
-            ):
-                state.update({'state': 'off', 'direction': 'arrival'})
-                await self._notify(topic, state)
-                log.info(
-                    '[Elevator] Floor %s remained stable for %s seconds; inferred arrival.',
-                    home_floor, ELEVATOR_FLOOR_ARRIVAL_TIMEOUT,
-                )
-        except asyncio.CancelledError:
-            return
-        finally:
-            if self._elevator_floor_arrival_task is asyncio.current_task():
-                self._elevator_floor_arrival_task = None
-
-    async def begin_elevator_call(self) -> None:
-        """호출 명령 직후 스위치를 켜고 응답 대기 타이머를 시작한다."""
-        self._cancel_elevator_floor_arrival()
-        self._start_elevator_timeout()
-        state = dict(self._state_cache.get('kocom/myhome/elevator/state', {}))
-        state.update({'state': 'on', 'direction': 'called'})
-        await self._notify('kocom/myhome/elevator/state', state)
-
     def _cancel_elevator_timeout(self) -> None:
-        """엘리베이터 응답이 확인되면 타임아웃 취소."""
+        """기존 엘리베이터 타이머를 취소한다."""
         task = self._elevator_timeout_task
         self._elevator_timeout_task = None
         if task is not None and not task.done():
             task.cancel()
 
-    async def _expire_elevator_call(self) -> None:
-        """상태 이벤트 후 120초가 지나면 호출 스위치를 끄고 idle로 초기화."""
+    async def begin_elevator_call(self) -> None:
+        """호출 명령 직후 스위치를 켜고 응답 대기 타이머를 시작한다."""
+        self._start_elevator_timeout(ELEVATOR_CALL_IDLE_TIMEOUT)
+        state = dict(self._state_cache.get('kocom/myhome/elevator/state', {}))
+        state.update({'state': 'on', 'direction': 'called'})
+        await self._notify('kocom/myhome/elevator/state', state)
+
+    async def _expire_elevator_call(self, timeout_seconds: int) -> None:
+        """상태별 대기 시간이 지나면 호출 스위치를 끄고 idle로 초기화."""
         try:
-            await asyncio.sleep(ELEVATOR_RESPONSE_TIMEOUT)
-            self._cancel_elevator_floor_arrival()
+            await asyncio.sleep(timeout_seconds)
             topic = 'kocom/myhome/elevator/state'
             state = dict(self._state_cache.get(topic, {}))
             state.update({
                 'state': 'off',
                 'direction': 'idle',
             })
-            # 마지막 층 보고 뒤 추가 패킷이 없으면 값이 오래됐을 수 있으므로 함께 지운다.
-            state.pop('floor', None)
             await self._notify(topic, state)
             log.warning(
                 '[Elevator] No response for %s seconds; state reset to idle.',
-                ELEVATOR_RESPONSE_TIMEOUT,
+                timeout_seconds,
             )
         except asyncio.CancelledError:
             return
@@ -389,86 +343,26 @@ class KocomController:
         await self._notify(f'kocom/{room}/gas/state', {'state': state})
 
     async def _pub_elevator(self, frame: PacketFrame) -> None:
-        """엘리베이터 호출·이동·도착 상태.
-
-        실측 결과 이벤트는 커맨드가 아니라 payload[0]으로 구분된다.
-          cmd 0x01 + payload[0]=0x00 → 호출/정지
-          cmd 0x01 + payload[0]=0x01 → 하강
-          cmd 0x01 + payload[0]=0x02 → 상승
-          cmd 0x01 + payload[0]=0x03 → 도착
-          cmd 0x00                   → 미지원 프레임 (12/12 무응답)
-
-        커맨드와 방향만으로 판정하면 도착을 호출로 오독한다. 도착 통보는
-        월패드가 보내므로 '장치 발신만 신뢰' 규칙의 예외로 둔다.
-
-        짧은 0x30 0xD0 상태 보고는 참조 Kocom 정의대로 별도 처리한다.
-        """
-        if frame.is_elevator_status_report:
-            direction_code = frame.payload[0]
-            event = ELEVATOR_DIR.get(direction_code)
-            if event is None:
-                log.warning(
-                    '[Elevator] Unknown 0xD0 direction 0x%02x; treating it as an error.',
-                    direction_code,
-                )
-                event = 'error'
-            log.debug(
-                '[Elevator] 0xD0 status direction=%d floor_byte=0x%02x',
-                direction_code, frame.payload[1],
-            )
-            await self._publish_elevator_status(event, frame.payload[1])
-            return
-
+        """실측으로 확인된 호출(0x00)과 도착(0x03)만 상태에 반영한다."""
         if frame.command != CMD_ON or frame.is_ack:
             return
 
         event = ELEVATOR_EVENT.get(frame.payload[0])
         if event is None:
-            log.warning('[Elevator] Unknown status 0x%02x; treating it as an error.', frame.payload[0])
-            event = 'error'
+            log.debug('[Elevator] Unsupported status payload[0]=0x%02x; ignored.', frame.payload[0])
+            return
 
-        await self._publish_elevator_status(event, frame.payload[1])
-
-    async def _publish_elevator_status(self, event: str, floor_byte: int) -> None:
-        """공통 엘리베이터 이벤트와 층 정보를 MQTT 상태로 반영한다."""
-        if event in ('arrival', 'downward', 'upward', 'error'):
-            self._cancel_elevator_floor_arrival()
-
-        # 호출·이동·도착·오류 상태는 각각 마지막 이벤트 시점부터 idle 타이머를 센다.
-        self._start_elevator_timeout()
-
-        previous = self._state_cache.get('kocom/myhome/elevator/state', {})
-        previous_state = previous.get('state', 'off')
-        active = event in ('called', 'downward', 'upward')
-        state: dict = {
-            # 참조 0xD0의 0은 정지다. 정지 보고만으로 호출 스위치를 끄지 않고,
-            # 도착(3)·오류에서 끄거나 120초 타임아웃에서 초기화한다.
-            'state':     'on' if active else ('off' if event in ('arrival', 'error') else previous_state),
+        # 호출은 5분, 도착은 60초 동안 새 상태가 없으면 idle로 초기화한다.
+        timeout_seconds = (
+            ELEVATOR_ARRIVAL_IDLE_TIMEOUT
+            if event == 'arrival'
+            else ELEVATOR_CALL_IDLE_TIMEOUT
+        )
+        self._start_elevator_timeout(timeout_seconds)
+        await self._notify('kocom/myhome/elevator/state', {
+            'state': 'on' if event == 'called' else 'off',
             'direction': event,
-        }
-        if 'floor' in previous:
-            state['floor'] = previous['floor']
-
-        # 층 정보는 패킷에 값이 있을 때만 갱신한다.
-        if floor_byte != 0x00:
-            if floor_byte >> 4 == 0x08:
-                state['floor'] = f'B{floor_byte & 0x0F}'
-            else:
-                state['floor'] = str(floor_byte)
-
-            rs485_floor = int(self._config.get('Elevator', 'rs485_floor', fallback='0'))
-            if rs485_floor > 0 and event not in ('arrival', 'downward', 'upward', 'error'):
-                try:
-                    if int(state['floor']) == rs485_floor:
-                        self._start_elevator_floor_arrival()
-                    else:
-                        self._cancel_elevator_floor_arrival()
-                except ValueError:
-                    self._cancel_elevator_floor_arrival()
-            else:
-                self._cancel_elevator_floor_arrival()
-
-        await self._notify('kocom/myhome/elevator/state', state)
+        })
 
     async def set_common_door_auto_open(self, enabled: bool) -> None:
         """공동현관 자동열기 스위치 상태를 반영하고 예약 동작을 취소한다."""
@@ -671,7 +565,7 @@ class KocomController:
             return [self._build_gas(room)]
         if dev == 'elevator':
             if action == 'on':
-                self._start_elevator_timeout()
+                self._start_elevator_timeout(ELEVATOR_CALL_IDLE_TIMEOUT)
             return [self._build_elevator()]
         if dev == 'lightcutoff':
             return [self._build_cutoff(action == 'on')]

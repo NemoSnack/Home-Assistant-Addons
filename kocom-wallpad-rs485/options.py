@@ -60,7 +60,6 @@ _MAP: dict[tuple[str, str], str] = {
     ('MQTT',     'mqtt_username'):        'mqtt_username',
     ('MQTT',     'mqtt_password'):        'mqtt_password',
     ('Elevator', 'type'):                 'elevator_type',
-    ('Elevator', 'rs485_floor'):          'rs485_floor',
     ('Elevator', 'tcpip_apt_server'):     'tcpip_apt_server',
     ('Elevator', 'tcpip_apt_port'):       'tcpip_apt_port',
     ('Elevator', 'tcpip_packet1'):        'tcpip_packet1',

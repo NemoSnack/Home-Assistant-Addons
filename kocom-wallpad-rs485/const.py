@@ -17,7 +17,6 @@ SW_VERSION: str = _load_version()
 PACKET_PREFIX    = bytes([0xAA, 0x55])
 PACKET_SUFFIX    = bytes([0x0D, 0x0D])
 PACKET_LEN       = 21
-ELEVATOR_STATUS_PACKET_LEN = 15  # Kocom 0x30 0xD0 status report
 
 # byte3 = 상위 니블(패킷 타입) + 하위 니블(재시도 시퀀스)
 PT_BROADCAST     = 0x09   # 방 코드 0xFF 대상. ACK·재시도 없음
@@ -98,20 +97,9 @@ VENT_PRESET_CODE: dict[str, int] = {v: k for k, v in VENT_PRESET_NAME.items()}
 # HA에 노출할 프리셋. 'air purification'(0x08)은 실측에서 관측되지 않아 제외한다.
 VENT_PRESET_SUPPORTED: list[str] = ['ventilation', 'auto', 'bypass', 'sleep']
 
-# ── 엘리베이터 방향 ──────────────────────────────────────────────
-ELEVATOR_DIR: dict[int, str] = {
-    0x00: 'idle',
-    0x01: 'downward',
-    0x02: 'upward',
-    0x03: 'arrival',
-}
-
-# 21바이트 이벤트 프레임: cmd 0x01의 payload[0]이 이벤트를 나타낸다.
-# 15바이트 0xD0 상태 프레임은 별도 ELEVATOR_DIR 매핑을 사용한다.
+# 실측: cmd 0x01의 payload[0]에서 0x00=호출, 0x03=도착을 확인했다.
 ELEVATOR_EVENT: dict[int, str] = {
     0x00: 'called',
-    0x01: 'downward',
-    0x02: 'upward',
     0x03: 'arrival',
 }
 

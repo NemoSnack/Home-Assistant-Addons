@@ -36,7 +36,9 @@ AVAILABILITY_TOPIC = 'kocom/bridge/availability'
 # 이전 버전이 발행했지만 지금은 만들지 않는 엔티티의 Discovery 토픽.
 # retain으로 브로커에 남아 있으면 HA가 엔티티를 계속 유지하므로, 빈 페이로드를
 # retain으로 발행해 지운다 (MQTT Discovery의 엔티티 삭제 규칙).
-OBSOLETE_DISCOVERY_TOPICS = []
+OBSOLETE_DISCOVERY_TOPICS = [
+    'homeassistant/sensor/kocom_elevator_floor/config',
+]
 DIAG_TOPIC         = 'kocom/bridge/diagnostics'
 
 log = logging.getLogger(__name__)
@@ -327,7 +329,7 @@ async def publish_discovery(mqtt: aiomqtt.Client, config) -> None:
                 'uniq_id': 'kocom_wallpad_elevator',
                 'device':  _BASE_DEVICE,
             })
-            # 호출·이동·도착 이벤트와 0xD0 상태 보고의 층 정보를 표시한다.
+            # 실측으로 확인된 호출·도착 이벤트를 표시한다.
             await pub('homeassistant/sensor/kocom_elevator_direction/config', {
                 'name':    '엘리베이터 상태',
                 'stat_t':  'kocom/myhome/elevator/state',
@@ -336,15 +338,6 @@ async def publish_discovery(mqtt: aiomqtt.Client, config) -> None:
                 'uniq_id': 'kocom_wallpad_elev_dir',
                 'device':  _BASE_DEVICE,
             })
-            await pub('homeassistant/sensor/kocom_elevator_floor/config', {
-                'name':    '엘리베이터 현재 층',
-                'stat_t':  'kocom/myhome/elevator/state',
-                'val_tpl': "{{ value_json.floor | default('unknown') }}",
-                'ic': 'mdi:elevator', 'unit_of_meas': '층', 'qos': 0,
-                'uniq_id': 'kocom_wallpad_elev_floor',
-                'device':  _BASE_DEVICE,
-            })
-
         # ── 에어컨 (climate 컴포넌트) ────────────────────────────────────
         # 운전 모드(냉방/송풍/제습/자동), 풍량, 희망 온도, 현재 온도를 지원.
         elif dev == 'aircon':
