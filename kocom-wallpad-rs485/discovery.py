@@ -445,21 +445,31 @@ async def publish_discovery(mqtt: aiomqtt.Client, config) -> None:
         'device':  _BASE_DEVICE,
     })
 
-    # ── 외출모드 (switch) ────────────────────────────────────────────────
-    # 단일 프레임이 아니라 연쇄 매크로다.
-    #   진입: 가스 차단 → 보조 차단 → 경비 활성 → 전체 소등
-    #   해제: 전체 소등 해제 → 경비 해제 (가스는 다시 열리지 않는다)
-    # 상태는 현관 방범 유닛(0x60)의 경비 설정 프레임으로 판정한다.
-    await pub('homeassistant/switch/kocom_wallpad_away/config', {
-        'name':    '외출모드',
-        'cmd_t':   'kocom/myhome/away/command',
-        'stat_t':  'kocom/myhome/away/state',
-        'val_tpl': '{{ value_json.state }}',
-        'pl_on': 'on', 'pl_off': 'off',
-        'ic': 'mdi:home-export-outline', 'qos': 0,
-        'uniq_id': 'kocom_wallpad_away',
-        'device':  _BASE_DEVICE,
-    })
+    # ── 외출모드 ────────────────────────────────────────────────────────
+    away_mode = config.get('Away', 'mode', fallback='entrance')
+    if away_mode == 'new':
+        # 이전 switch retain을 제거하고, 일회성 버튼으로 노출한다.
+        await mqtt.publish('homeassistant/switch/kocom_wallpad_away/config', b'', retain=True)
+        await pub('homeassistant/button/kocom_wallpad_away/config', {
+            'name':    '외출모드 실행',
+            'cmd_t':   'kocom/myhome/away/command',
+            'pl_prs':  'PRESS', 'qos': 0,
+            'uniq_id': 'kocom_wallpad_away_button',
+            'device':  _BASE_DEVICE,
+        })
+    else:
+        # 이전 button retain을 제거하고 기존 스위치 모드를 유지한다.
+        await mqtt.publish('homeassistant/button/kocom_wallpad_away/config', b'', retain=True)
+        await pub('homeassistant/switch/kocom_wallpad_away/config', {
+            'name':    '외출모드',
+            'cmd_t':   'kocom/myhome/away/command',
+            'stat_t':  'kocom/myhome/away/state',
+            'val_tpl': '{{ value_json.state }}',
+            'pl_on': 'on', 'pl_off': 'off',
+            'ic': 'mdi:home-export-outline', 'qos': 0,
+            'uniq_id': 'kocom_wallpad_away',
+            'device':  _BASE_DEVICE,
+        })
 
     # ── 월패드 시각 (sensor) ─────────────────────────────────────────────
     # 월패드가 스스로 보내는 시각 프레임. 버스가 살아 있다는 가장 좋은 증거다.

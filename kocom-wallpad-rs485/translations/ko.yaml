@@ -43,7 +43,7 @@ configuration:
     description: "MQTT 발행 내역을 로그에 출력합니다. 디버깅 시 활성화하세요."
   away_mode:
     name: 외출모드 동작 방식
-    description: "entrance: 현관 스위치와 동일하게 월패드에 알려 월패드가 가스 차단·전체 소등을 수행합니다(권장). macro: 애드온이 각 장치에 직접 명령합니다. 월패드 화면은 외출모드로 바뀌지 않습니다."
+    description: "entrance: 0x60 경비 설정 신호를 보냅니다. macro: 기존 개별 장치 매크로를 실행합니다. new: 버튼을 한 번 누르면 전체 소등·가스 차단·엘리베이터 호출만 순서대로 실행하며, 0x60과 보조 차단은 보내지 않습니다."
   away_gas_room:
     name: 외출모드에서 차단할 가스밸브 방
     description: "외출모드 진입 시 가스를 차단할 방 이름입니다. 기본값은 livingroom입니다."

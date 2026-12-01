@@ -43,7 +43,7 @@ configuration:
     description: "Print every MQTT publish call to the log. Useful for debugging."
   away_mode:
     name: Away mode behavior
-    description: "entrance: notify the wallpad like the entrance switch does, letting the wallpad shut off gas and lights (recommended). macro: the add-on commands each device directly; the wallpad screen will not switch to away mode."
+    description: "entrance: send the 0x60 security setting signal. macro: run the existing direct-device macro. new: press once to send all-lights-off, gas-shutoff, and elevator-call commands in sequence, without 0x60 or auxiliary shutoff."
   away_gas_room:
     name: Gas valve room for away mode
     description: "Room whose gas valve is shut off when entering away mode. Defaults to livingroom."

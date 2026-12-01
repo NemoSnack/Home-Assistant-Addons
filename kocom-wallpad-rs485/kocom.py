@@ -181,18 +181,20 @@ class KocomBridge:
         간격으로 쏟아져 장치가 따라오지 못할 수 있어 같은 간격을 모사한다.
         """
         packets = self._ctrl.build_away(on)
+        mode = self._config.get('Away', 'mode', fallback='entrance')
         for i, pkt in enumerate(packets):
             if i:
                 await asyncio.sleep(AWAY_STEP_GAP)
+            if mode == 'new' and i == len(packets) - 1:
+                await self._ctrl.begin_elevator_call()
             await self._tx_queue.put(pkt)
 
-        mode = self._config.get('Away', 'mode', fallback='entrance')
         log.info('[Away] %s %s — %d packet(s) sent.',
                  mode, 'on' if on else 'off', len(packets))
 
-        if mode == 'macro':
+        if mode in ('macro', 'new'):
             # 애드온이 직접 소등했으므로 상태를 맞춰야 한다.
-            await self._after_cutoff(on)
+            await self._after_cutoff(on if mode == 'macro' else True)
         else:
             # entrance 방식은 월패드가 스스로 매크로를 실행하고 그 프레임이
             # 버스에 흐르므로 상태가 자동으로 갱신된다. 월패드 매크로는 실측상
@@ -281,7 +283,12 @@ class KocomBridge:
 
         # kocom/myhome/away/command — 외출모드 매크로 (간격을 두고 전송)
         if 'away' in parts:
-            asyncio.get_running_loop().create_task(self._run_away_macro(cmd == 'on'))
+            mode = self._config.get('Away', 'mode', fallback='entrance')
+            if mode == 'new':
+                if cmd.upper() == 'PRESS':
+                    asyncio.get_running_loop().create_task(self._run_away_macro(True))
+            else:
+                asyncio.get_running_loop().create_task(self._run_away_macro(cmd == 'on'))
             return []
 
         # kocom/{room}/light/command (단일) / {n}/command (복수) / all/command (방 전체)

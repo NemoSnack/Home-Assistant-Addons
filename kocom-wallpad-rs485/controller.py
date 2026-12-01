@@ -762,6 +762,18 @@ class KocomController:
             동작하지 않는 세대를 위한 대비책으로 남겨 둔다.
         """
         mode = self._config.get('Away', 'mode', fallback='entrance')
+        if mode == 'new':
+            if not on:
+                return []
+            gas_room = self._config.get('Away', 'gas_room', fallback='livingroom')
+            # 실측한 현관 외출 동작 순서: 전체 소등 → 가스 차단 → 엘리베이터 호출.
+            # 방범 활성(0x60)과 정체 미상 보조 차단(0x2D)은 보내지 않는다.
+            return [
+                self._build_cutoff(True),
+                self._build_gas(gas_room),
+                self._build_elevator(),
+            ]
+
         if mode != 'macro':
             return [self._build_away_notify(on)]
 

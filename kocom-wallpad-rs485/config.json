@@ -1,6 +1,6 @@
 {
   "name": "Kocom Wallpad with RS485 (Custom)",
-  "version": "2026.12.01.5",
+  "version": "2026.12.01.6",
   "slug": "kocom_py_nemosnack",
   "description": "Kocom Wallpad for Home Assistant",
   "arch": [
@@ -96,7 +96,7 @@
     ],
     "elevator_type": "list(rs485|tcpip)",
     "init_temp": "int",
-    "away_mode": "list(entrance|macro)",
+    "away_mode": "list(entrance|macro|new)",
     "away_gas_room": "str",
     "log_recv_hex": "bool",
     "log_mqtt_publish": "bool"
